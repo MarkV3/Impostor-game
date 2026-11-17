@@ -239,3 +239,39 @@ test('stage filters and rotation draw each eligible lesson once before repeating
     context,
   );
 });
+
+test('good pair against two checked opponents accepts the PDF check and the optional half-pot bet', () => {
+  const { api, context } = trainer();
+  const family = api.families.find((f) => f.id === 'multiway-value');
+  for (let repeat = 0; repeat < 30; repeat++) {
+    const s = api.build(family);
+    assert.equal(s.answer, 'check');
+    assert.equal(s.multi, true);
+    assert.equal(s.call, 0);
+    assert.equal(s.size, 6);
+    assert.equal(s.pot, 12);
+    assert.ok(s.acceptedAnswers.includes('bet'));
+    assert.match(api.options(s).find((o) => o.key === 'bet').label, /0[.,]60|6 BB/);
+  }
+  for (const action of ['check', 'bet', 'fold', 'allin']) {
+    context.practiceAction = action;
+    vm.runInContext(
+      `{
+      state.current = build(families.find(f => f.id === 'multiway-value'));
+      state.answered = false;
+      render();
+      const beforeCorrect = stats.correct;
+      answer(practiceAction);
+      const accepted = ['check', 'bet'].includes(practiceAction);
+      if (stats.correct !== beforeCorrect + Number(accepted)) throw Error('incorrect guide-choice grading');
+      const feedback = document.getElementById('feedback').innerHTML;
+      if (!feedback.includes('Guide default: Check')) throw Error('missing PDF default');
+      if (accepted && feedback.includes('A useful one to practise')) throw Error('valid guide choice marked wrong');
+      if (practiceAction === 'bet' && !feedback.includes('Reasonable adjustment')) throw Error('adjustment not distinguished');
+      if (!feedback.includes('Both choices are accepted')) throw Error('missing alternative explanation');
+      if (alternatives(state.current).includes('without a stated reason')) throw Error('misleading bet explanation');
+    }`,
+      context,
+    );
+  }
+});

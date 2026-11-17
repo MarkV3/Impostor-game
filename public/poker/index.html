@@ -1773,12 +1773,16 @@
         'Good pair against several players',
         'As Qh',
         'Qd 7c 2s',
-        'bet',
-        'Bet about half pot when weaker hands can call, even with several opponents.',
-        'The supplied read supports a value bet. Several opponents is a reason for care, not an automatic check.',
+        'check',
+        'With a GOOD PAIR and several opponents, the simplified guide defaults to checking.',
+        'Two opponents remain and both checked, so Check follows the PDF. The supplied read also makes a half-pot bet a reasonable optional adjustment. Both choices are accepted; betting is not required here.',
         {
           multi: true,
           cat: 1,
+          choiceSize: 6,
+          acceptedAnswers: ['bet'],
+          alternativesText:
+            'Checking follows the guide. Betting half pot is also accepted because the stated opponents call with weaker hands. Folding gives up a free chance to continue; going all-in risks too much for this one-pair lesson.',
           read: 'Both opponents call modest bets with weaker queens and small pairs. Both checked.',
         },
       );
@@ -2245,11 +2249,12 @@
         s.current = f.facing || 0;
         s.call = s.current - s.own;
         s.size =
-          s.answer === 'raise'
+          f.choiceSize ??
+          (s.answer === 'raise'
             ? 3 * s.current
             : s.answer === 'bet'
               ? s.potBefore * ([1, 0].includes(evaluate([...s.hand, ...s.board])[0]) ? 0.5 : 2 / 3)
-              : 0;
+              : 0);
         s.read =
           f.read ||
           'One opponent remains. They can call ordinary bets with weaker hands. No unusual bluffing read.';
@@ -2512,9 +2517,10 @@ Price = ${fmt(s.call)} ÷ ${fmt(s.pot + s.call)} = ${(price * 100).toFixed(1)}%
 ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' : chance > price ? 'Tiny edge (within 1 percentage point) → conservative fold.' : 'Chance is below price → fold.'}</div>`;
         }
         let target = options(s).find((a) => a.key === s.answer);
-        return `<p class="rule">${target?.label || s.answer}</p><p>${s.rule}</p><p>${s.why}</p>${extra}<details><summary>Why not the other actions?</summary><p>${alternatives(s)}</p></details><p class="subtle">Lesson: ${s.label}. These answers follow the supplied beginner defaults and opponent read; other real-game choices can be reasonable.</p>`;
+        return `<p class="rule">${s.acceptedAnswers?.length ? 'Guide default: ' : ''}${target?.label || s.answer}</p><p>${s.rule}</p><p>${s.why}</p>${extra}<details><summary>Why not the other actions?</summary><p>${alternatives(s)}</p></details><p class="subtle">Lesson: ${s.label}. These answers follow the supplied beginner defaults and opponent read; other real-game choices can be reasonable.</p>`;
       }
       function alternatives(s) {
+        if (s.alternativesText) return s.alternativesText;
         if (s.answer === 'check')
           return 'Checking costs nothing. Betting would build a pot without a stated reason; folding would give up a free chance to continue.';
         if (s.answer === 'fold')
@@ -2531,7 +2537,8 @@ ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' 
         if (state.answered || !state.current) return;
         let s = state.current;
         state.answered = true;
-        let ok = key === s.answer;
+        let ok = key === s.answer || (s.acceptedAnswers || []).includes(key);
+        let adjustment = ok && key !== s.answer;
         stats.total++;
         stats.correct += +ok;
         stats.streak = ok ? stats.streak + 1 : 0;
@@ -2545,12 +2552,13 @@ ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' 
         save();
         document.querySelectorAll('[data-answer]').forEach((b) => {
           b.disabled = true;
-          if (b.dataset.answer === s.answer) b.classList.add('correct');
+          if (b.dataset.answer === s.answer || (ok && b.dataset.answer === key))
+            b.classList.add('correct');
           if (!ok && b.dataset.answer === key) b.classList.add('wrong');
         });
         $('feedback').className = 'feedback' + (ok ? '' : ' bad');
         $('feedback').innerHTML =
-          `<h3>${ok ? '✓ Correct for this playbook' : 'A useful one to practise'}</h3>` +
+          `<h3>${adjustment ? '✓ Reasonable adjustment; guide default below' : ok ? '✓ Correct for this playbook' : 'A useful one to practise'}</h3>` +
           explanation(s);
         $('nextBtn').textContent = 'Next situation →';
         $('caseLabel').textContent = 'Decision ' + state.session + ' · ' + s.label;
@@ -2565,7 +2573,7 @@ ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' 
       function rules() {
         openModal(
           'Your beginner playbook',
-          `<p class="subtle">Training defaults for 4–9 players, fixed blinds, normally around 100 BB. Not a solver or a promise of profit.</p><div class="rules-grid"><div class="rule-card"><h3>1 · Starting cards</h3><p><b>A:</b> AA, KK, QQ, AK.</p><p><b>B:</b> JJ, TT, 99, 88, AQ, AJs, ATs, KQs.</p><p><b>C:</b> 77–22, AJ, AT, KQ, KJ, QJ, A9s–A2s, KJs, KTs, QJs, QTs, JTs, T9s, 98s.</p><p>“s” means same suit. Use the highest matching group.</p></div><div class="rule-card"><h3>2 · Before the flop</h3><p>First in: A/B anywhere; add C in late seats or SB after all folds. Raise 3 BB. 5–9 players: BTN/CO are late. Four players: BTN only.</p><p>After 1 BB callers: A/B raise 3 BB + 1 per caller. Others fold; BB checks free.</p><p>Against 2–4 BB raise: A re-raises; B calls only late/BB. Others fold. Above 4 BB use A only.</p></div><div class="rule-card"><h3>3 · Raises & commitment</h3><p>Re-raise to 3× the original total; 4× in blinds. Add one original raise per caller.</p><p>Your open gets raised: AA/KK can commit; QQ/AK call a first re-raise to ≤12 BB. Other hands fold.</p><p>After you already re-raised: only AA/KK continue to another raise. Against a full 75–150 BB shove: AA/KK only. Short-stack shove charts are outside this trainer.</p></div><div class="rule-card"><h3>4 · Completed hands</h3><p>Good pair: about ½ pot if worse can call. Two pairs or better: about ⅔ pot if the board is safe. Raise strong hands for payment when appropriate.</p><p>With one pair, default-fold to a raise or a bet above ⅔ pot. Weak pair or nothing: check/fold.</p><p>Look for higher straights, higher flushes, full houses, and shared hands. A category name alone is not enough.</p></div><div class="rule-card"><h3>5 · Draws & prices</h3><p>Only count cards likely to win. Flush: 9 outs; either-end straight: 8; inside straight: 4.</p><p>One card: outs × 2. Both cards guaranteed with betting closed: outs × 4 (roughly). More accurate numbers appear in feedback.</p><p>Required chance = call ÷ pot after call. If the edge is 1 percentage point or less, this beginner trainer folds rather than chasing a borderline price. Quarter-pot bet: 17%; third: 20%; half: 25%; two-thirds: 29%; full: 33%.</p></div><div class="rule-card"><h3>6 · How practice works</h3><p>Designed lesson families rotate without repetition inside each stage. Suits and selected starting cards vary while the lesson stays valid. Mixed mode balances stages.</p><p>Opponent reads and clean-outs assumptions are part of the question. Actions are graded, not your ability to guess an unseen hand.</p><p>Review mistakes repeats missed families. A correct review clears that family. Reset requires confirmation.</p></div></div><p class="notice">Reference reading: <a href="https://www.pokerstars.com/poker/learn/lesson/pre-flop-essentials/" target="_blank" rel="noopener">Pre-flop foundations</a> · <a href="https://www.pokerstars.com/poker/learn/lesson/value-betting/" target="_blank" rel="noopener">Betting for payment</a> · <a href="https://www.pokerstars.com/poker/learn/lesson/pot-odds/" target="_blank" rel="noopener">Calling prices</a>. The precise charts and conservative grading rules are our teaching simplification. Draw drills assume no fees and fold edges of at most one percentage point; that margin is a learning guardrail, not an optimal rule.</p>`,
+          `<p class="subtle">Training defaults for 4–9 players, fixed blinds, normally around 100 BB. Not a solver or a promise of profit.</p><div class="rules-grid"><div class="rule-card"><h3>1 · Starting cards</h3><p><b>A:</b> AA, KK, QQ, AK.</p><p><b>B:</b> JJ, TT, 99, 88, AQ, AJs, ATs, KQs.</p><p><b>C:</b> 77–22, AJ, AT, KQ, KJ, QJ, A9s–A2s, KJs, KTs, QJs, QTs, JTs, T9s, 98s.</p><p>“s” means same suit. Use the highest matching group.</p></div><div class="rule-card"><h3>2 · Before the flop</h3><p>First in: A/B anywhere; add C in late seats or SB after all folds. Raise 3 BB. 5–9 players: BTN/CO are late. Four players: BTN only.</p><p>After 1 BB callers: A/B raise 3 BB + 1 per caller. Others fold; BB checks free.</p><p>Against 2–4 BB raise: A re-raises; B calls only late/BB. Others fold. Above 4 BB use A only.</p></div><div class="rule-card"><h3>3 · Raises & commitment</h3><p>Re-raise to 3× the original total; 4× in blinds. Add one original raise per caller.</p><p>Your open gets raised: AA/KK can commit; QQ/AK call a first re-raise to ≤12 BB. Other hands fold.</p><p>After you already re-raised: only AA/KK continue to another raise. Against a full 75–150 BB shove: AA/KK only. Short-stack shove charts are outside this trainer.</p></div><div class="rule-card"><h3>4 · Completed hands</h3><p>Good pair: about ½ pot against one opponent if worse can call. With several opponents, the PDF defaults to checking; a stated read can make betting an accepted optional adjustment. Two pairs or better: about ⅔ pot if the board is safe. Raise strong hands for payment when appropriate.</p><p>With one pair, default-fold to a raise or a bet above ⅔ pot. Weak pair or nothing: check/fold.</p><p>Look for higher straights, higher flushes, full houses, and shared hands. A category name alone is not enough.</p></div><div class="rule-card"><h3>5 · Draws & prices</h3><p>Only count cards likely to win. Flush: 9 outs; either-end straight: 8; inside straight: 4.</p><p>One card: outs × 2. Both cards guaranteed with betting closed: outs × 4 (roughly). More accurate numbers appear in feedback.</p><p>Required chance = call ÷ pot after call. If the edge is 1 percentage point or less, this beginner trainer folds rather than chasing a borderline price. Quarter-pot bet: 17%; third: 20%; half: 25%; two-thirds: 29%; full: 33%.</p></div><div class="rule-card"><h3>6 · How practice works</h3><p>Designed lesson families rotate without repetition inside each stage. Suits and selected starting cards vary while the lesson stays valid. Mixed mode balances stages.</p><p>Opponent reads and clean-outs assumptions are part of the question. Actions are graded, not your ability to guess an unseen hand.</p><p>Review mistakes repeats missed families. A correct review clears that family. Reset requires confirmation.</p></div></div><p class="notice">Reference reading: <a href="https://www.pokerstars.com/poker/learn/lesson/pre-flop-essentials/" target="_blank" rel="noopener">Pre-flop foundations</a> · <a href="https://www.pokerstars.com/poker/learn/lesson/value-betting/" target="_blank" rel="noopener">Betting for payment</a> · <a href="https://www.pokerstars.com/poker/learn/lesson/pot-odds/" target="_blank" rel="noopener">Calling prices</a>. The precise charts and conservative grading rules are our teaching simplification. Draw drills assume no fees and fold edges of at most one percentage point; that margin is a learning guardrail, not an optimal rule.</p>`,
         );
       }
       function coverage() {
