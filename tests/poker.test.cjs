@@ -63,8 +63,8 @@ function trainer() {
 
 test('all designed poker families keep valid cards, pots, answer choices, and draw prices', () => {
   const { api } = trainer();
-  assert.equal(api.families.length, 137);
-  assert.equal(new Set(api.families.map((f) => f.id)).size, 137);
+  assert.equal(api.families.length, 165);
+  assert.equal(new Set(api.families.map((f) => f.id)).size, 165);
   for (const family of api.families) {
     for (let repeat = 0; repeat < 100; repeat++) {
       const s = api.build(family);
@@ -273,5 +273,58 @@ test('good pair against two checked opponents accepts the PDF check and the opti
     }`,
       context,
     );
+  }
+});
+
+test('decision guide boundaries and shared cards survive suit changes', () => {
+  const { api } = trainer();
+  const expected = {
+    'defend-C-BTN2': 'call',
+    'defend-C-CO2.5': 'call',
+    'defend-C-BTN3': 'fold',
+    'defend-C-UTG2': 'fold',
+    'large-open-AKs10': 'raise',
+    'large-open-AKs12': 'fold',
+    'cold-reraise': 'fold',
+    'raised-after-open-QQAK12': 'call',
+    'shared-eights': 'fold',
+    'shared-queens': 'bet',
+    'pair-limit-flop18': 'call',
+    'pair-limit-flop19': 'fold',
+    'pair-limit-turn12': 'call',
+    'pair-limit-turn13': 'fold',
+    'pair-allin-8': 'call',
+    'pair-allin-9': 'fold',
+    'strong-raise-42': 'call',
+    'strong-raise-44': 'fold',
+    'pair-draw-allin': 'call',
+    'shared-royal': 'call',
+    'river-no-value': 'check',
+    'set-raise': 'call',
+  };
+  for (const [id, action] of Object.entries(expected)) {
+    const s = api.build(api.families.find((f) => f.id === id));
+    assert.equal(s.answer, action, id);
+    if (id === 'shared-eights') assert.equal(api.guideGroup(s), 'Weak');
+    if (id === 'shared-queens') {
+      assert.equal(api.guideGroup(s), 'Good pair');
+      assert.equal(s.size, s.pot / 2);
+    }
+    if (id === 'shared-royal') assert.equal(api.guideGroup(s), 'Shared hand');
+    if (id.startsWith('pair-limit')) assert.equal(api.guideGroup(s), 'Good pair');
+  }
+});
+
+test('draw feedback explains overlaps, chance, price and the corresponding PDF pages', () => {
+  const { context } = trainer();
+  for (const [id, count, chance, price] of [
+    ['draw-gap-flush', '9 flush + 4 straight − 1 overlap = 12', '26.1%', '20.0%'],
+    ['draw-combo', '9 flush + 8 straight − 2 overlaps = 15', '32.6%', '25.0%'],
+    ['pair-draw-allin', '13 of one suit − 4 visible = 9', '35.0%', '33.3%'],
+  ]) {
+    context.fixtureID = id;
+    const html = vm.runInContext('explanation(build(families.find(f => f.id === fixtureID)))', context);
+    for (const part of [count, chance, price, 'pdf#page=6', 'pdf#page=7'])
+      assert.ok(html.includes(part), part);
   }
 });

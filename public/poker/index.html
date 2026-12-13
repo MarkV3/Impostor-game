@@ -1073,11 +1073,30 @@
         'Four of a kind',
         'Straight flush',
       ];
+      // The best five cards and the guide's decision group can differ on paired boards.
+      function guideGroup(s) {
+        const score = evaluate([...s.hand, ...s.board]);
+        if (s.board.length === 5 && cmp(score, five(s.board)) === 0) return 'Shared hand';
+        if (score[0] >= 6) return 'Very strong';
+        const ranks = s.hand.map((c) => RANKS.indexOf(c[0]) + 2);
+        const board = s.board.map((c) => RANKS.indexOf(c[0]) + 2);
+        if (score[0] >= 4 || (score[0] === 3 && ranks.includes(score[1]))) return 'Strong';
+        if (score[0] === 2 && ranks[0] !== ranks[1] && ranks.every((r) => board.includes(r)))
+          return 'Strong';
+        const high = Math.max(...board);
+        const overpair = ranks[0] === ranks[1] && ranks[0] > high;
+        const topPair = ranks.some((r, i) => r === high && ranks[1 - i] >= 10);
+        return overpair || topPair ? 'Good pair' : 'Weak';
+      }
+      function guideLink(page, label) {
+        return `<a href="/poker/decision-guide.pdf#page=${page}" target="_blank" rel="noopener">${label} ↗</a>`;
+      }
       function handName(s) {
         if (s.stage === 'pre')
           return `${s.hand[0][0] === s.hand[1][0] ? 'Pair of ' + ({ A: 'aces', K: 'kings', Q: 'queens', J: 'jacks', T: 'tens' }[s.hand[0][0]] || s.hand[0][0] + 's') : s.hand.map((c) => (c[0] === 'T' ? '10' : c[0])).join('–') + (s.hand[0][1] === s.hand[1][1] ? ' suited' : '')} · Group ${tier(s.hand) === 'D' ? 'outside the list' : tier(s.hand)}`;
         let v = evaluate([...s.hand, ...s.board]);
-        return v[0] === 8 && v[1] === 14 ? 'Royal flush' : HANDNAMES[v[0]];
+        const name = v[0] === 8 && v[1] === 14 ? 'Royal flush' : HANDNAMES[v[0]];
+        return name + ' · ' + guideGroup(s);
       }
       const families = [];
       function family(id, stage, tag, label, make) {
@@ -1252,15 +1271,15 @@
           s.answer = 'fold';
           s.rule =
             t === 'B'
-              ? 'Against a first raise above 4 BB, use only Group A.'
-              : 'Groups C and unlisted hands fold to a raise.';
+              ? 'From above 4 through 10 BB, only A raises again. Above 10 BB, only AA or KK.'
+              : 'On the button, fold Group C and unlisted hands to a raise.';
           s.why =
             'The cheap-entry list is not a licence to pay a raised price. Follow the tighter response chart.';
           s.hint = 'Check both the size and your group.';
           return s;
         });
       for (let t of ['AAKK', 'QQAK', 'B'])
-        for (let size of [10, 18])
+        for (let size of [10, 12, 18])
           addPre('raised-after-open-' + t + size, 'pressure', 'Your open gets re-raised', () => {
             let code = choose(
                 t === 'AAKK' ? ['AA', 'KK'] : t === 'QQAK' ? ['QQ', 'AKs', 'AKo'] : pools.B,
@@ -1270,7 +1289,7 @@
             event(s, 'pre', 'BTN', 'raise', 3);
             event(s, 'pre', 'SB', 'fold');
             event(s, 'pre', 'BB', 'raise', size);
-            s.answer = t === 'AAKK' ? 'allin' : t === 'QQAK' && size <= 12 ? 'call' : 'fold';
+            s.answer = t === 'AAKK' ? 'raise' : t === 'QQAK' && size <= 12 ? 'call' : 'fold';
             s.rule =
               'After your open: AA/KK can commit; QQ/AK call a first re-raise to at most 12 BB; other hands fold.';
             s.why = `The opponent’s total is ${size} BB. The QQ/AK limit is the total raise-to amount, not the additional call.`;
@@ -1285,7 +1304,7 @@
           event(s, 'pre', 'SB', 'fold');
           event(s, 'pre', 'BB', 'fold');
           event(s, 'pre', 'UTG', 'raise', 25);
-          s.answer = t === 'AAKK' ? 'allin' : 'fold';
+          s.answer = t === 'AAKK' ? 'raise' : 'fold';
           s.rule = 'If you already re-raised and they raise again, continue only with AA/KK.';
           s.why =
             'This is the playbook’s cautious commitment rule for normal-sized stacks, not a universal poker law.';
@@ -1308,6 +1327,41 @@
           s.hint = 'Look at the amount at risk: this is 100 BB, not a tiny remaining stack.';
           return s;
         });
+      // One late opener, no other callers. The big blind already paid 1 BB.
+      for (const [seat, total] of [['BTN', 2], ['CO', 2.5], ['BTN', 3], ['UTG', 2]]) {
+        addPre('defend-C-' + seat + total, 'pressure', 'Big blind against one raise', () => {
+          const s = preBase(6, 'BB', choose(pools.C));
+          preFoldBefore(s, { [seat]: ['raise', total] });
+          s.answer = late(seat, s.n) && total <= 2.5 ? 'call' : 'fold';
+          s.rule = 'Group C can call from the big blind against one late player raising to 2–2.5 BB.';
+          s.why = `The ${seat} is ${late(seat, s.n) ? 'late' : 'early'}. You paid 1 BB already. Matching ${total} BB costs ${total - 1} BB more.`;
+          s.hint = 'Check who raised, their total and whether anyone else called.';
+          return s;
+        });
+      }
+      for (const code of ['AA', 'AKs']) {
+        for (const total of [10, 12]) {
+          addPre('large-open-' + code + total, 'pressure', 'Large first raise', () => {
+            const s = preBase(6, 'BTN', code);
+            preFoldBefore(s, { UTG: ['raise', total] });
+            s.answer = total <= 10 || code === 'AA' ? 'raise' : 'fold';
+            s.size = 3 * total;
+            s.rule = 'Against a first raise above 10 BB, raise again only with AA or KK.';
+            s.why = `Their opening total is ${total} BB. Up to and including 10 BB, all of Group A can raise again.`;
+            s.hint = 'Is this their first raise or did you open the pot?';
+            return s;
+          });
+        }
+      }
+      addPre('cold-reraise', 'pressure', 'Two raises before your turn', () => {
+        const s = preBase(6, 'BTN', 'QQ');
+        preFoldBefore(s, { UTG: ['raise', 3], HJ: ['raise', 9] });
+        s.answer = 'fold';
+        s.rule = 'Only AA and KK continue when two people have raised before you act.';
+        s.why = 'The 12 BB exception for QQ and AK applies only if you made the first raise.';
+        s.hint = 'Who made the first raise?';
+        return s;
+      });
       // Purpose-built post-flop fixtures. Every card layout is explicit and validated.
       const fixtures = [];
       function post(id, stage, tag, label, hand, board, answer, rule, why, opt = {}) {
@@ -1480,8 +1534,8 @@
         'High flush facing a bet',
         'As Js',
         'Ks 8s 4d 2s 7c',
-        'raise',
-        'Raise a strong flush when worse flushes can pay.',
+        'call',
+        'With a strong hand, call a single bet up to the size of the pot.',
         'You have the highest flush; there is no paired board or possible straight flush.',
         {
           facing: 10,
@@ -1521,8 +1575,8 @@
         'Straight facing a bet',
         'As Qh',
         'Kd Jc 4s Td 2c',
-        'raise',
-        'Raise a strongest straight when worse hands will pay.',
+        'call',
+        'With a strong hand, call a single bet up to the size of the pot.',
         'You have the highest straight. The read says weaker hands can call a raise.',
         {
           facing: 8,
@@ -1550,8 +1604,8 @@
         'Three of a kind against a bet',
         '8s 8h',
         'Kd 8c 3s',
-        'raise',
-        'Raise strong three of a kind on a board with few ways to beat you.',
+        'call',
+        'With a strong hand, call a single bet up to the size of the pot.',
         'No straight or flush is possible yet. A pair of kings is possible, but that alone is not a reason to fold.',
         { facing: 6, cat: 3 },
       );
@@ -1750,7 +1804,7 @@
         'As Qh',
         'Qd 7c 2s 3d',
         'fold',
-        'With one pair, fold to bets larger than about two-thirds pot by default.',
+        'On the turn, the good-pair limit is half the pot.',
         'This is a full-pot bet. You have no read showing frequent weak bets or bluffs.',
         { facing: 24, pot: 24, cat: 1 },
       );
@@ -1845,7 +1899,7 @@
         'As Ks 3s 2s Qd',
         'fold',
         'A small flush is vulnerable when a single higher card makes a bigger flush.',
-        'Your seven is the fifth spade in your best flush; an opponent’s jack, ten, nine, or eight of spades beats it.',
+        'Your seven is the third-highest spade in your best flush; an opponent’s jack, ten, nine, or eight of spades beats it.',
         {
           facing: 24,
           pot: 24,
@@ -1867,7 +1921,7 @@
           facing: 6,
           pot: 12,
           cat: 6,
-          read: 'Opponent bets both ordinary kings and stronger hands. No reason to fold, but don’t assume you are unbeatable.',
+          read: 'This player bets ordinary kings but only calls a raise with a better full house or four kings.',
         },
       );
       post(
@@ -1989,7 +2043,7 @@
                 outs,
                 cardsToCome: 1,
                 cat: 0,
-                read: `Assume you are behind a pair. Exactly ${outs} clean winning outs. More betting can follow; this call buys only the next card.`,
+                read: `Assume you are behind a pair. Count only cards completing your straight or flush. More betting can follow.`,
               },
             );
           }
@@ -2016,7 +2070,7 @@
               outs,
               cardsToCome: 2,
               cat: 0,
-              read: `All-in: no more betting. Assume exactly ${outs} clean winning outs, with no later redraw against you.`,
+              read: `All-in: no more betting. Assume only a straight or flush wins, and it stays ahead.`,
             },
           );
         }
@@ -2086,7 +2140,7 @@
           outs: 15,
           cardsToCome: 1,
           cat: 0,
-          read: 'Assume opponent has one pair, no spade. Exactly 15 clean winning outs; ignore pairing your own cards.',
+          read: 'Assume opponent has one pair, no spade. Count straight and flush cards only.',
         },
       );
       post(
@@ -2232,13 +2286,97 @@
         },
       );
 
+      // Guide boundaries use the pot BEFORE an ordinary bet.
+      for (const [stage, facing, limit] of [
+        ['flop', 18, 18], ['flop', 19, 18], ['turn', 12, 12], ['turn', 13, 12],
+      ]) {
+        post(
+          'pair-limit-' + stage + facing, stage, 'made', 'Top pair with a ten',
+          'As Th', stage === 'flop' ? 'Ad 7c 2s' : 'Ad 7c 2s 4d',
+          facing <= limit ? 'call' : 'fold',
+          'Your ace matches the highest card. A ten beside it qualifies as a good pair.',
+          `One opponent on the ${stage}. The limit is ${stage === 'flop' ? 'three quarters' : 'half'} of 24 BB = ${limit} BB. They bet ${facing} BB.`,
+          { pot: 24, facing, cat: 1 },
+        );
+      }
+      post(
+        'shared-eights', 'turn', 'danger', 'The second king', '8s 8h', 'Kc 7d 2s Kh',
+        'fold', 'Everyone has the kings. Your eights are still a weak pair.',
+        'Anyone with a king has three kings. A higher pocket pair also beats you.',
+        { pot: 24, facing: 6, cat: 2 },
+      );
+      post(
+        'shared-queens', 'turn', 'made', 'The second seven', 'As Qh', 'Qc 7d 2s 7h',
+        'bet', 'The table supplies the sevens. Treat your queens with an ace as a good pair.',
+        'Against one opponent, bet half of 12 BB. A weaker queen may call.',
+        { cat: 2, choiceSize: 6 },
+      );
+      post(
+        'connected-set', 'flop', 'danger', 'Three nines on connected cards', '9c 9d', '9s 8h 7c',
+        'call', 'Three nines are strong. Call one bet up to the pot.',
+        'A straight is possible, but weaker hands can bet too. This bet is 16 into 24 BB.',
+        { pot: 24, facing: 16, cat: 3 },
+      );
+      post(
+        'four-suit-pair', 'turn', 'danger', 'Four cards of one suit', 'As Qh', 'Qc 7c 2c 4c',
+        'check', 'Check your pair when four shared cards have one suit and you have none of it.',
+        'Even one club in their hand makes a flush.', { cat: 1 },
+      );
+      for (const [facing, answer] of [[8, 'call'], [9, 'fold']]) {
+        post(
+          'pair-allin-' + facing, 'turn', 'pressure', 'Last chips with one pair',
+          'As Qh', 'Qd 7c 2s 3d', answer,
+          'With a good pair against one all-in, call up to a quarter of the pot now.',
+          `Pot now = 24 + ${facing} = ${24 + facing} BB. A quarter is ${(24 + facing) / 4} BB. You owe ${facing} BB.`,
+          { pot: 24, facing, oppStack: facing, cat: 1 },
+        );
+      }
+      for (const [facing, answer] of [[42, 'call'], [44, 'fold']]) {
+        post(
+          'strong-raise-' + facing, 'turn', 'pressure', 'How much more to call?',
+          'As Qh', 'Ad 7c 2s Qd', answer,
+          'Two pairs are strong. With one opponent and no major danger, call up to half the pot now.',
+          `You bet 6 BB. The call costs ${facing} − 6 = ${facing - 6} BB. Half of the current ${30 + facing} BB pot is ${(30 + facing) / 2} BB.`,
+          { pot: 24, own: 6, facing, cat: 2 },
+        );
+      }
+      post(
+        'draw-gap-flush', 'turn', 'draw', 'Flush plus one missing rank',
+        '9s 8s', '6s 5s Kh 2d', 'call',
+        'Nine flush cards plus four sevens, minus the seven of spades counted twice.',
+        'There are 12 different helpful cards. You need 20% to call.',
+        { pot: 24, facing: 8, outs: 12, cardsToCome: 1, cat: 0,
+          read: 'Assume a straight or flush wins. Pairing your cards will not be enough.' },
+      );
+      post(
+        'pair-draw-allin', 'flop', 'draw', 'Good pair plus a flush draw',
+        'Ah Qh', 'Qc 7h 2h', 'call',
+        'A pair alone would fold to this all-in. Check the flush draw before folding.',
+        'Nine hearts remain. With no more betting, you get both cards for this price.',
+        { pot: 24, facing: 24, oppStack: 24, outs: 9, cardsToCome: 2, cat: 1,
+          read: 'Assume you are behind and only a heart wins. One opponent is all-in.' },
+      );
+      post(
+        'shared-royal', 'river', 'danger', 'Everyone shares the best five',
+        '7s 6h', 'Ad Kd Qd Jd Td', 'call',
+        'All players have the same unbeatable five cards. Call to share the pot.',
+        'A raise cannot win more from a player who calls. Folding would surrender your share.',
+        { pot: 24, facing: 12, cat: 8 },
+      );
+      post(
+        'river-no-value', 'river', 'made', 'Who would call?',
+        'As Qh', 'Qc 7d 2s 4d 9c', 'check',
+        'On the river, check a good pair if weaker hands will fold.',
+        'You can see who wins without putting in more chips.',
+        { cat: 1, read: 'One opponent checked. They only call river bets with two pairs or better.' },
+      );
       function makePost(f) {
         let s = {
           ...f,
           hand: [...f.hand],
           board: [...f.board],
           n: choose([4, 5, 6, 8, 9]),
-          hero: f.multi ? 'BTN' : choose(['BTN', 'BB']),
+          hero: f.multi || f.id === 'river-no-value' ? 'BTN' : choose(['BTN', 'BB']),
           stack: 100,
           oppStack: f.oppStack || 100,
           events: [],
@@ -2257,7 +2395,7 @@
               : 0);
         s.read =
           f.read ||
-          'One opponent remains. They can call ordinary bets with weaker hands. No unusual bluffing read.';
+          'One opponent remains. They may call ordinary bets with weaker hands.';
         s.hint = f.outs
           ? 'Is your call buying one card or both cards? Compare winning chance with the price.'
           : f.tag === 'danger'
@@ -2309,6 +2447,11 @@
         s.family = f.id;
         s.label = f.label;
         s.tag = f.tag;
+        if (s.stage === 'pre' && s.answer === 'raise' && s.current > 1 && !s.size) {
+          s.size = 3 * s.current;
+          s.acceptedAnswers = ['allin'];
+          s.why += ' Both raising again and going all-in are accepted with AA or KK here.';
+        }
         if (variation) s = vary(s);
         return s;
       }
@@ -2467,7 +2610,7 @@
         $('caseLabel').textContent = 'Decision ' + state.session + ' · ' + s.n + ' seats';
         $('table').innerHTML = tableHTML(s);
         $('facts').innerHTML =
-          `<span class="fact">You: ${s.hero}${late(s.hero, s.n) ? ' · late seat' : s.hero === 'SB' ? ' · small blind' : s.hero === 'BB' ? ' · big blind' : ' · tighter seat'}</span><span class="fact">${s.call ? 'To call: ' + fmt(s.call) : 'Free to check: ' + (s.stage === 'pre' && s.hero !== 'BB' ? 'no' : 'yes')}</span><span class="fact" id="handFact">${handName(s)}</span>`;
+          `<span class="fact">You: ${s.hero}${late(s.hero, s.n) ? ' · late seat' : s.hero === 'SB' ? ' · small blind' : s.hero === 'BB' ? ' · big blind' : ' · tighter seat'}</span><span class="fact">${s.call ? 'To call: ' + fmt(s.call) : 'Free to check: ' + (s.stage === 'pre' && s.hero !== 'BB' ? 'no' : 'yes')}</span>${s.stage !== 'pre' && s.call ? `<span class="fact">Pot before betting: ${fmt(s.potBefore)}</span>` : ''}<span class="fact" id="handFact">${handName(s)}</span>`;
         $('handFact').classList.toggle('hidden', !$('showHand').checked);
         $('read').textContent = s.read;
         $('prompt').textContent = 'What is your next move?';
@@ -2504,6 +2647,8 @@
         renderStats();
       }
       function explanation(s) {
+        const raised = s.own > 0 || s.current === s.oppStack || (s.multi && s.call);
+        const page = s.stage === 'pre' ? 2 : s.outs ? 6 : raised ? 5 : 4;
         let extra = '';
         if (s.outs) {
           let chance =
@@ -2511,13 +2656,26 @@
                 ? 1 - (((47 - s.outs) / 47) * (46 - s.outs)) / 46
                 : s.outs / (s.stage === 'flop' ? 47 : 46),
             price = s.call / (s.pot + s.call);
-          extra = `<div class="math">${s.outs} clean outs · ${s.cardsToCome === 2 ? 'both cards guaranteed' : 'one card priced'}
-Chance to win in this drill ≈ ${(chance * 100).toFixed(1)}%
-Price = ${fmt(s.call)} ÷ ${fmt(s.pot + s.call)} = ${(price * 100).toFixed(1)}%
-${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' : chance > price ? 'Tiny edge (within 1 percentage point) → conservative fold.' : 'Chance is below price → fold.'}</div>`;
+          const counts = {
+            4: 'One missing rank × 4 suits',
+            8: 'Two possible ends × 4 suits',
+            9: '13 of one suit − 4 visible',
+            12: '9 flush + 4 straight − 1 overlap',
+            15: '9 flush + 8 straight − 2 overlaps',
+          };
+          const count = counts[s.outs] ? counts[s.outs] + ' = ' : '';
+          const unseen = s.stage === 'flop' ? 47 : 46;
+          const calculation = s.cardsToCome === 2
+            ? `Both cards guaranteed. Chance = 1 − (miss twice)
+1 − (${47 - s.outs}/47 × ${46 - s.outs}/46)`
+            : `Next card only. ${s.outs} ÷ ${unseen}`;
+          extra = `<div class="math">${count}${s.outs} outs
+${calculation} = ${(chance * 100).toFixed(1)}%
+Price = ${fmt(s.call)} ÷ (${fmt(s.pot)} + ${fmt(s.call)}) = ${(price * 100).toFixed(1)}%
+${chance > price + 0.01 ? 'Clearly above the price → call.' : chance > price ? 'Within one percentage point → fold.' : 'At or below the price → fold.'}</div>`;
         }
         let target = options(s).find((a) => a.key === s.answer);
-        return `<p class="rule">${s.acceptedAnswers?.length ? 'Guide default: ' : ''}${target?.label || s.answer}</p><p>${s.rule}</p><p>${s.why}</p>${extra}<details><summary>Why not the other actions?</summary><p>${alternatives(s)}</p></details><p class="subtle">Lesson: ${s.label}. These answers follow the supplied beginner defaults and opponent read; other real-game choices can be reasonable.</p>`;
+        return `<p class="rule">${s.acceptedAnswers?.length ? 'Guide default: ' : ''}${target?.label || s.answer}</p><p>${s.rule}</p><p>${s.why}</p>${extra}<p class="subtle">${guideLink(page, 'Guide · page ' + page)}${s.outs ? ' · ' + guideLink(7, 'Call price') : ''}</p><details><summary>Why not the other actions?</summary><p>${alternatives(s)}</p></details><p class="subtle">Lesson: ${s.label}. These answers follow the supplied beginner defaults and opponent read; other real-game choices can be reasonable.</p>`;
       }
       function alternatives(s) {
         if (s.alternativesText) return s.alternativesText;
@@ -2526,11 +2684,11 @@ ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' 
         if (s.answer === 'fold')
           return 'Calling pays for a situation the stated rule rejects. Raising or going all-in adds risk without the strength, price, or opponent read required by this lesson.';
         if (s.answer === 'call')
-          return 'Folding gives up a worthwhile continuation under the supplied assumptions. Raising or shoving is not required: a call accepts the price without unnecessarily increasing the pot.';
+          return 'The price is low enough to stay. You only need to match it.';
         if (s.answer === 'allin')
           return 'This normal-stack AA/KK commitment lesson permits putting the chips in. Folding or merely calling does not follow the specific pre-flop rule being practised.';
         if (s.answer === 'raise')
-          return 'Calling misses the prescribed raise for this strong hand. Folding gives up too much. A giant shove is not needed when the normal raise can get paid.';
+          return 'The guide raises here. Calling lets the other player continue without paying more.';
         return 'Checking skips a stated opportunity to get called by weaker hands. A giant shove may drive those hands away. Use the normal value-bet size.';
       }
       function answer(key) {
@@ -2572,8 +2730,36 @@ ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' 
       }
       function rules() {
         openModal(
-          'Your beginner playbook',
-          `<p class="subtle">Training defaults for 4–9 players, fixed blinds, normally around 100 BB. Not a solver or a promise of profit.</p><div class="rules-grid"><div class="rule-card"><h3>1 · Starting cards</h3><p><b>A:</b> AA, KK, QQ, AK.</p><p><b>B:</b> JJ, TT, 99, 88, AQ, AJs, ATs, KQs.</p><p><b>C:</b> 77–22, AJ, AT, KQ, KJ, QJ, A9s–A2s, KJs, KTs, QJs, QTs, JTs, T9s, 98s.</p><p>“s” means same suit. Use the highest matching group.</p></div><div class="rule-card"><h3>2 · Before the flop</h3><p>First in: A/B anywhere; add C in late seats or SB after all folds. Raise 3 BB. 5–9 players: BTN/CO are late. Four players: BTN only.</p><p>After 1 BB callers: A/B raise 3 BB + 1 per caller. Others fold; BB checks free.</p><p>Against 2–4 BB raise: A re-raises; B calls only late/BB. Others fold. Above 4 BB use A only.</p></div><div class="rule-card"><h3>3 · Raises & commitment</h3><p>Re-raise to 3× the original total; 4× in blinds. Add one original raise per caller.</p><p>Your open gets raised: AA/KK can commit; QQ/AK call a first re-raise to ≤12 BB. Other hands fold.</p><p>After you already re-raised: only AA/KK continue to another raise. Against a full 75–150 BB shove: AA/KK only. Short-stack shove charts are outside this trainer.</p></div><div class="rule-card"><h3>4 · Completed hands</h3><p>Good pair: about ½ pot against one opponent if worse can call. With several opponents, the PDF defaults to checking; a stated read can make betting an accepted optional adjustment. Two pairs or better: about ⅔ pot if the board is safe. Raise strong hands for payment when appropriate.</p><p>With one pair, default-fold to a raise or a bet above ⅔ pot. Weak pair or nothing: check/fold.</p><p>Look for higher straights, higher flushes, full houses, and shared hands. A category name alone is not enough.</p></div><div class="rule-card"><h3>5 · Draws & prices</h3><p>Only count cards likely to win. Flush: 9 outs; either-end straight: 8; inside straight: 4.</p><p>One card: outs × 2. Both cards guaranteed with betting closed: outs × 4 (roughly). More accurate numbers appear in feedback.</p><p>Required chance = call ÷ pot after call. If the edge is 1 percentage point or less, this beginner trainer folds rather than chasing a borderline price. Quarter-pot bet: 17%; third: 20%; half: 25%; two-thirds: 29%; full: 33%.</p></div><div class="rule-card"><h3>6 · How practice works</h3><p>Designed lesson families rotate without repetition inside each stage. Suits and selected starting cards vary while the lesson stays valid. Mixed mode balances stages.</p><p>Opponent reads and clean-outs assumptions are part of the question. Actions are graded, not your ability to guess an unseen hand.</p><p>Review mistakes repeats missed families. A correct review clears that family. Reset requires confirmation.</p></div></div><p class="notice">Reference reading: <a href="https://www.pokerstars.com/poker/learn/lesson/pre-flop-essentials/" target="_blank" rel="noopener">Pre-flop foundations</a> · <a href="https://www.pokerstars.com/poker/learn/lesson/value-betting/" target="_blank" rel="noopener">Betting for payment</a> · <a href="https://www.pokerstars.com/poker/learn/lesson/pot-odds/" target="_blank" rel="noopener">Calling prices</a>. The precise charts and conservative grading rules are our teaching simplification. Draw drills assume no fees and fold edges of at most one percentage point; that margin is a learning guardrail, not an optimal rule.</p>`,
+          'Quick rules',
+          `<p>${guideLink(1, 'Open the seven-page decision guide')}</p>
+          <div class="rules-grid">
+            <section class="rule-card"><h3>1 · Find your cards</h3>
+              <p><b>A</b> · AA, KK, QQ, AK<br><b>B</b> · JJ–88, AQ, AJs, ATs, KQs<br><b>C</b> · 77–22, AJ, AT, KQ, KJ, QJ, A9s–A2s, KTs, QTs, JTs, T9s, 98s</p>
+              <p>Use the first match. T means ten. An s means same suit. Late seats are BTN and CO, or BTN alone with four players.</p>
+            </section>
+            <section class="rule-card"><h3>2 · Before the flop</h3>
+              <p>Everyone folded → raise A/B to 3 BB. Add C late or in the small blind. After callers → raise A/B to 3 BB + 1 per caller. Otherwise check free or fold.</p>
+              <p>One raise up to 10 BB → raise A again to 3× their total (4× in blinds), plus their total per caller. With B call up to 4 BB late or in the big blind. With C call only in the big blind against one late opener to 2–2.5 BB.</p>
+              <p>Above 10 BB or two raises → raise AA/KK or call an all-in. If you opened, QQ/AK can call one re-raise to 12 BB or less. Fold the rest.</p>
+            </section>
+            <section class="rule-card"><h3>3 · Each new card</h3>
+              <p>Full house or higher → very strong. Straight, flush, three of a kind using your card or two pairs you made → strong.</p>
+              <p>A pair above the table or top pair with a ten or higher alongside → good pair. If everyone shares one pair, judge your other pair. If the table alone makes your hand, check or fold unless nobody can beat it.</p>
+            </section>
+            <section class="rule-card"><h3>4 · No bet or one bet</h3>
+              <p>Free → bet two thirds with very strong hands or strong hands weaker ones may call. Bet half with a good pair against one player. On the river a weaker pair should be likely to call. Otherwise check.</p>
+              <p>One bet → very strong raises to 3× if worse hands may call, otherwise calls. Strong calls up to the pot before the bet. Good pair calls up to ¾ on the flop against one player, otherwise ½. On the river only call if they may bluff or bet worse.</p>
+            </section>
+            <section class="rule-card"><h3>5 · Raises and all-ins</h3>
+              <p>Count the pot now, including their chips. Very strong or unbeatable → call. Strong against one player without major danger → call up to half. Good pair against one all-in → call up to a quarter. Otherwise check for a draw before folding.</p>
+              <p>Four shared cards in a row or of one suit → slow down. With a lone pair, check or fold unless the draw price works.</p>
+            </section>
+            <section class="rule-card"><h3>6–7 · Before folding</h3>
+              <p>Still a card to come? Count winning cards (outs). Flush 9, straight open at both ends 8, one missing rank 4. Count overlaps once.</p>
+              <p>Next card → divide by 47 on the flop or 46 on the turn. Use both cards only if calling ends all betting on the flop.</p>
+              <p>Price = call ÷ (pot now + call). Call if clearly ahead. The trainer treats a gap of one percentage point or less as too close.</p>
+            </section>
+          </div>`,
         );
       }
       function coverage() {
@@ -2702,6 +2888,7 @@ ${chance > price + 0.01 ? 'Chance exceeds price by more than 1 point → call.' 
       }
       window.Trainer = {
         families,
+        guideGroup,
         fixtures,
         build,
         evaluate,
