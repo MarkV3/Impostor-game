@@ -36,4 +36,6 @@ If Render does not start a deployment after a merge, open **Manual Deploy → De
 
 ## Trainer scope
 
-The trainer follows the [seven-page decision guide](../public/poker/decision-guide.pdf), not a poker solver. It covers 165 designed lesson families, all 169 pre-flop starting classes through the opening groups, completed hands, raises, shared-card traps, and draw prices. It does not enumerate every possible deal or betting history. Opponent reads and clean-outs assumptions are part of the questions. Normal setup: 4–9 players, fixed blinds, approximately 75–150 BB. No short-stack tournament strategy, real-money betting, or automatic cross-device progress sync.
+The default trainer uses [Chen + Simple](../public/poker/chen-simple.pdf). It scores the starting cards, then follows fixed no-bluff decisions. Draws use one card even against an all-in. A call needs more than one percentage point above the price.
+
+Choose **Use classic strategy** for the [original guide](../public/poker/decision-guide.pdf) at `/poker/?classic=1`. Each mode has separate progress and mistake review. Both use the same 165 lesson families and support offline practice.

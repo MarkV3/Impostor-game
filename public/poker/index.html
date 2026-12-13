@@ -843,8 +843,8 @@
       <div class="intro">
         <div>
           <div class="eyebrow">A little structure. A better next move.</div>
-          <h2>Your seat. Your decision.</h2>
-          <p>Designed situations, shuffled fairly. An explanation after every answer.</p>
+          <h2 id="strategyTitle">Chen + Simple · No bluffs</h2>
+          <p><span id="switchGuide"></span></p>
         </div>
         <button class="plain" id="rulesBtn">Quick rules ↗</button>
       </div>
@@ -918,8 +918,7 @@
             <details>
               <summary>About this trainer</summary>
               <p class="notice">
-                A practice tool for our conservative beginner playbook, not a poker solver. The
-                supplied opponent reads are part of each question. It covers the playbook’s decision
+                A practice tool for our conservative beginner playbook, not a poker solver. The selected strategy determines the answer. It covers the playbook’s decision
                 families, not every possible poker situation. 4–9 players, fixed blinds, normally
                 75–150 BB. No real money, accounts, or network needed. Progress stays in this
                 browser when browser storage is available.
@@ -963,6 +962,111 @@
         return a;
       };
       const split = (s) => s.trim().split(/\s+/).filter(Boolean);
+      const classic = location.search === '?classic=1';
+      const progressKey = classic ? 'holdem-desk-v1' : 'holdem-chen-simple-v1';
+      const rank = c => RANKS.indexOf(c[0]) + 2;
+      function chen(hand) {
+        const [a,b] = hand.map(rank).sort((x,y)=>y-x);
+        const base = ({14:10,13:8,12:7,11:6})[a] || a/2;
+        if (a===b) return Math.max(5,2*base);
+        const gap = a-b-1;
+        return Math.ceil(base + (hand[0][1]===hand[1][1]?2:0)
+          - [0,1,2,4,5][Math.min(4,gap)] + Number(gap<=1 && a<12));
+      }
+      const deck = [...RANKS].flatMap(r=>[...SUITS].map(u=>r+u));
+      const runs = Array.from({length:10},(_,i)=>[...('A23456789TJQKA'.slice(i,i+5))]);
+      function boardFacts(s) {
+        const cards = [...s.hand,...s.board], br = s.board.map(rank);
+        const [k,high] = evaluate(cards);
+        const [a,b] = s.hand.map(rank).sort((x,y)=>y-x);
+        const top = Math.max(...br);
+        const shared = br.length===5 && !cmp(evaluate(cards),evaluate(s.board));
+        const strong = k>=4 || (k===3 && [a,b].includes(high)) ||
+          (k===2 && a!==b && br.includes(a) && br.includes(b));
+        const good = (a===b && a>top) || (a===top && b>=10) || (b===top && a>=10);
+        const danger = [...SUITS].some(u=>s.board.filter(c=>c[1]===u).length>=4)
+          || runs.some(run=>[run.slice(1),run.slice(0,4)].some(seq=>seq.every(r=>br.includes(rank(r)))));
+        const remaining = deck.filter(c=>!cards.includes(c));
+        const flush=[], straight=[];
+        if (br.length<5 && k<4) for (const c of remaining) {
+          if (cards.filter(x=>x[1]===c[1]).length===4) flush.push(c);
+          if (runs.some(run=>run.every(r=>r===c[0] || cards.some(x=>x[0]===r)))) straight.push(c);
+        }
+        const outs = new Set([...straight,...flush]).size;
+        const locked = shared && s.call>0 && k>=3 && remaining.every((x,i)=>
+          remaining.slice(i+1).every(y=>cmp(evaluate([...s.board,x,y]),evaluate(cards))<=0));
+        return {k,shared,locked,strong,good,danger,outs,flush:flush.length,straight:straight.length};
+      }
+      function simplePlay(s) {
+        // Keep the original table and action history. Recompute the decision from visible information.
+        delete s.acceptedAnswers;
+        s.size=0;
+        s.outs=0;
+        s.label = STAGE[s.stage] + ' · ' + s.hero + ' · Chen + Simple';
+        s.read='No bluffs. Use the cards and the price shown. All amounts in the guide are in big blinds.';
+        function decide(action,reason,size=0) {
+          if (action==='raise' && s.current>=Math.min(s.stack,s.oppStack)) {
+            action='call';
+            reason+=' They are already all-in, so just match their chips.';
+          } else if (action==='raise' && size>=s.stack) action='allin';
+          s.answer=action;
+          s.size=size;
+          s.why=reason;
+          return s;
+        }
+        if (s.stage==='pre') {
+          const code=handCode(s.hand), premium=/^(AA|KK|QQ|AK)/.test(code);
+          const raises=s.events.filter(e=>['raise','allin'].includes(e.type)).length;
+          const callers=s.events.filter(e=>e.type==='call').length;
+          const isLate=late(s.hero,s.n);
+          const min=raises ? (isLate || s.hero==='BB'?8:9)
+            : isLate?6:['HJ','CO','SB','BB'].includes(s.hero)?7:8;
+          s.page=2;
+          s.hint='Look up your two cards on page 1. Check for P first, then count raises and check your seat.';
+          s.rule=code+' · '+(premium?'Premium (P)':'Chen score '+chen(s.hand))+' · '+s.hero;
+          if (!raises) {
+            const amount=(premium?3:2.5)+callers;
+            const why=premium?'P always opens.': 'This seat needs '+min+' points. You have '+chen(s.hand)+'.';
+            if (premium || chen(s.hand)>=min)
+              return decide('raise',why+' Start at '+(premium?3:2.5)+' BB and add 1 BB per caller ('+callers+').',amount);
+            return decide(s.call?'fold':'check',why+(s.call?' Save your chips.':' Seeing the flop is free.'));
+          }
+          if (premium) {
+            if (raises===1 || ['AA','KK'].includes(code))
+              return decide('raise','With '+code+' against '+raises+' raise(s), aim for 3 × '+s.current+' BB.',3*s.current);
+            return decide(s.current<=12?'call':'fold','After two or more raises, QQ or AK can match a total up to 12 BB. Here it is '+s.current+' BB.');
+          }
+          return decide(chen(s.hand)>=min && s.current<=5?'call':'fold',
+            'You need at least '+min+' points and a total of 5 BB or less. Their total is '+s.current+' BB, including any amount you already matched.');
+        }
+        const {k,strong,good,danger,shared,locked,outs,straight,flush}=boardFacts(s);
+        const raised=!!s.own || !!(s.multi && s.current);
+        s.page=4;
+        s.hint='Classify your hand on page 3. Check for four in a row or four of one suit. Which pot size does your row use?';
+        s.rule=HANDNAMES[k]+' · '+(shared?'Shared best five':strong?'Strong hand':good?'Good pair':'No qualifying made hand');
+        if (shared) return decide(!s.call?'check':locked?'call':'fold',locked?'Nobody can beat these five cards. Match the bet to split.':'The board makes your best five. Check for free or fold to a bet unless a split is certain.');
+        const caution=good && danger?'Four cards in sequence or of one suit cancel the pair rule. ':'';
+        if (!s.call) {
+          if (strong) return decide('bet','Bet three quarters of '+s.pot+' BB for value.',s.pot*.75);
+          if (good && !danger) return decide('bet','A good pair on a safe board bets half of '+s.pot+' BB.',s.pot/2);
+          return decide('check',caution+'Checking costs nothing. Never bet just because you might improve.');
+        }
+        if (k>=6) return raised?decide('call','With a full house or better, match a raise.'):
+          decide('raise','With a full house or better against one bet, raise to three times that bet.',3*s.current);
+        let reason=caution;
+        if (strong || (good && !danger && !raised)) {
+          const pot=strong?s.pot:s.potBefore;
+          reason='Compare your '+s.call+' BB call with ⅔ of the '+(strong?'current':'opening')+' pot ('+pot+' BB), about '+Number((2*pot/3).toFixed(2))+' BB. ';
+          if (3*s.call<=2*pot) return decide('call',reason+'That fits the limit.');
+          reason+='That is too expensive. ';
+        } else if (good && raised) reason+='A pair alone cannot call a raise. ';
+        if (!outs) return decide('fold',reason+'No qualifying draw can justify this call.');
+        s.page=5;
+        s.outs=outs;
+        const unseen=50-s.board.length, chance=outs/unseen, price=s.call/(s.pot+s.call);
+        s.math=straight+' straight + '+flush+' flush − '+(straight+flush-outs)+' shared = '+outs+' outs\nNext card only, even all-in. '+outs+' ÷ '+unseen+' = '+(100*chance).toFixed(2)+'%\nPrice = '+s.call+' ÷ ('+s.pot+' + '+s.call+') = '+(100*price).toFixed(2)+'%';
+        return decide(chance>price+.01?'call':'fold',reason+'Call only if the chance is more than 1 percentage point above the price.');
+      }
       function handFrom(code) {
         if (code[0] === code[1]) return [code[0] + 's', code[1] + 'h'];
         return [code[0] + 's', code[1] + (code.endsWith('s') ? 's' : 'h')];
@@ -1089,9 +1193,10 @@
         return overpair || topPair ? 'Good pair' : 'Weak';
       }
       function guideLink(page, label) {
-        return `<a href="/poker/decision-guide.pdf#page=${page}" target="_blank" rel="noopener">${label} ↗</a>`;
+        return `<a href="/poker/${classic ? "decision-guide" : "chen-simple"}.pdf#page=${page}" target="_blank" rel="noopener">${label} ↗</a>`;
       }
       function handName(s) {
+        if (!classic) return s.stage==='pre' ? handCode(s.hand)+' · '+(s.hand[0][1]===s.hand[1][1]?'same suit':'different suits') : HANDNAMES[evaluate([...s.board,...s.hand])[0]];
         if (s.stage === 'pre')
           return `${s.hand[0][0] === s.hand[1][0] ? 'Pair of ' + ({ A: 'aces', K: 'kings', Q: 'queens', J: 'jacks', T: 'tens' }[s.hand[0][0]] || s.hand[0][0] + 's') : s.hand.map((c) => (c[0] === 'T' ? '10' : c[0])).join('–') + (s.hand[0][1] === s.hand[1][1] ? ' suited' : '')} · Group ${tier(s.hand) === 'D' ? 'outside the list' : tier(s.hand)}`;
         let v = evaluate([...s.hand, ...s.board]);
@@ -2453,6 +2558,7 @@
           s.why += ' Both raising again and going all-in are accepted with AA or KK here.';
         }
         if (variation) s = vary(s);
+        if (!classic) return simplePlay(s);
         return s;
       }
       function cleanStats() {
@@ -2460,7 +2566,7 @@
       }
       let stats;
       try {
-        stats = JSON.parse(localStorage.getItem('holdem-desk-v1')) || cleanStats();
+        stats = JSON.parse(localStorage.getItem(progressKey)) || cleanStats();
         if (!stats.results || !stats.seen) stats = cleanStats();
       } catch {
         stats = cleanStats();
@@ -2468,7 +2574,7 @@
       let state = {
         stage: 'mix',
         focus: 'all',
-        units: 'money',
+        units: classic?'money':'bb',
         current: null,
         answered: false,
         bags: {},
@@ -2477,7 +2583,7 @@
       };
       function save() {
         try {
-          localStorage.setItem('holdem-desk-v1', JSON.stringify(stats));
+          localStorage.setItem(progressKey, JSON.stringify(stats));
         } catch {}
       }
       function fmt(n) {
@@ -2610,7 +2716,7 @@
         $('caseLabel').textContent = 'Decision ' + state.session + ' · ' + s.n + ' seats';
         $('table').innerHTML = tableHTML(s);
         $('facts').innerHTML =
-          `<span class="fact">You: ${s.hero}${late(s.hero, s.n) ? ' · late seat' : s.hero === 'SB' ? ' · small blind' : s.hero === 'BB' ? ' · big blind' : ' · tighter seat'}</span><span class="fact">${s.call ? 'To call: ' + fmt(s.call) : 'Free to check: ' + (s.stage === 'pre' && s.hero !== 'BB' ? 'no' : 'yes')}</span>${s.stage !== 'pre' && s.call ? `<span class="fact">Pot before betting: ${fmt(s.potBefore)}</span>` : ''}<span class="fact" id="handFact">${handName(s)}</span>`;
+          `<span class="fact">You: ${s.hero}${late(s.hero, s.n) ? ' · late seat' : s.hero === 'SB' ? ' · small blind' : s.hero === 'BB' ? ' · big blind' : !classic && ['CO','HJ'].includes(s.hero) ? ' · middle seat' : ' · early seat'}</span><span class="fact">${s.call ? 'To call: ' + fmt(s.call) : 'Free to check: ' + (s.stage === 'pre' && s.hero !== 'BB' ? 'no' : 'yes')}</span>${s.stage !== 'pre' && s.call ? `<span class="fact">Pot before betting: ${fmt(s.potBefore)}</span>` : ''}<span class="fact" id="handFact">${handName(s)}</span>`;
         $('handFact').classList.toggle('hidden', !$('showHand').checked);
         $('read').textContent = s.read;
         $('prompt').textContent = 'What is your next move?';
@@ -2647,6 +2753,10 @@
         renderStats();
       }
       function explanation(s) {
+        if (!classic) {
+          const label=options(s).find(x=>x.key===s.answer).label;
+          return `<p class="rule">${label}</p><p><strong>${s.rule}</strong></p><p>${s.why}</p>${s.math?'<div class="math">'+s.math+'</div>':''}<p>${guideLink(s.page,'Guide · page '+s.page)} · ${s.stage==='pre'?guideLink(1,'Score chart'):guideLink(3,'Hand strength')}</p>`;
+        }
         const raised = s.own > 0 || s.current === s.oppStack || (s.multi && s.call);
         const page = s.stage === 'pre' ? 2 : s.outs ? 6 : raised ? 5 : 4;
         let extra = '';
@@ -2729,6 +2839,12 @@ ${chance > price + 0.01 ? 'Clearly above the price → call.' : chance > price ?
         $('closeModal').focus();
       }
       function rules() {
+        if (!classic) return openModal('Chen + Simple · No bluffs',`
+          <p>${guideLink(1,'Starting card chart')} · ${guideLink(2,'First action')} · ${guideLink(3,'Hand strength')} · ${guideLink(4,'Bet or call')} · ${guideLink(5,'Draws')}</p>
+          <h3>Before the flop</h3><p>AA, KK, QQ and AK are premium. Open to 3 BB plus 1 per caller. Raise one raise to 3× its total. After two or more raises, only AA and KK raise again. QQ and AK can call totals up to 12 BB.</p>
+          <p>Other cards need 8 early, 7 in HJ or either blind, 6 in CO or BTN. At four seats CO needs 7. Open to 2½ BB plus 1 per caller. Facing a raise, call totals up to 5 BB with 8 in a late seat or BB, 9 elsewhere. Only BTN is late at four seats. Otherwise check for free or fold.</p>
+          <h3>After the flop</h3><p>Bet ¾ pot with strong hands or ½ with a good pair on a safe board. Check everything else. Facing a bet, use page 4. A draw alone never bets. Count each straight or flush card once and use page 5 to price one card.</p>
+          <p>Progress is separate for each guide.</p>`);
         openModal(
           'Quick rules',
           `<p>${guideLink(1, 'Open the seven-page decision guide')}</p>
@@ -2763,6 +2879,11 @@ ${chance > price + 0.01 ? 'Clearly above the price → call.' : chance > price ?
         );
       }
       function coverage() {
+        if (!classic) return openModal('Chen + Simple · coverage',
+          ['position','pressure','made','draw','danger'].map((tag,i)=>{
+            const fs=families.filter(f=>f.tag===tag);
+            return '<p>'+['Starting cards','Raises and all-ins','Made hands','Draws and prices','Dangerous boards'][i]+' · '+fs.filter(f=>stats.seen[f.id]).length+' of '+fs.length+' seen</p>';
+          }).join('')+'<p>Choose Review mistakes to retry missed lessons.</p>');
         let groups = [
           ['position', 'Position & starting hands'],
           ['pressure', 'Raises & all-ins'],
@@ -2790,6 +2911,9 @@ ${chance > price + 0.01 ? 'Clearly above the price → call.' : chance > price ?
         );
       }
       function init() {
+        if (classic) $('strategyTitle').textContent='Classic beginner guide';
+        $('switchGuide').innerHTML=guideLink(1,'Open PDF guide')+' · '+(classic?'<a href="/poker/">Try Chen + Simple</a>':'<a href="/poker/?classic=1">Use classic strategy</a>');
+        $('units').value=state.units;
         document.querySelectorAll('[data-stage]').forEach(
           (b) =>
             (b.onclick = () => {

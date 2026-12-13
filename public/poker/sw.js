@@ -1,11 +1,12 @@
 // Increase the version when the cache structure or offline policy changes.
 // HTML is network-first, so ordinary trainer updates are fetched on the next online visit.
-const CACHE_NAME = 'holdem-practice-v2';
+const CACHE_NAME = 'holdem-practice-v3';
 const PREFIX = 'holdem-practice-';
 const SHELL = [
   '/poker/',
   '/poker/index.html',
   '/poker/decision-guide.pdf',
+  '/poker/chen-simple.pdf',
   '/poker/install.js',
   '/poker/manifest.webmanifest',
   '/poker/icon.svg',

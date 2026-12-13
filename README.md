@@ -11,7 +11,7 @@ The existing **https://simpleapp.qzz.io** address uses Cloudflare to forward tra
 The same server also hosts **Hold’em Practice Desk**, a single-player beginner poker trainer:
 
 - **`/apps/`** — choose between the party game and poker practice.
-- **`/poker/`** — poker trainer, with 165 designed lesson families and mistake review.
+- **`/poker/`** — Chen + Simple no-bluff trainer, with 165 designed lesson families and mistake review.
 - **`/`** and **`/host`** — join and host the Impostor game.
 
 The join and host setup screens link to the app picker. No extra Render service, environment variable, database, or domain is required. The existing Vite build copies `public/` into `dist/`.

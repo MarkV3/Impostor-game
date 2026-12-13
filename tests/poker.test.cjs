@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function trainer() {
+function trainer(search = '?classic=1') {
   const html = fs.readFileSync(path.join(__dirname, '../public/poker/index.html'), 'utf8');
   const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const elements = {};
@@ -54,7 +54,7 @@ function trainer() {
     confirm() {
       return true;
     },
-    location: { reload() {} },
+    location: { search, reload() {} },
   };
   vm.createContext(context);
   vm.runInContext(source, context);
@@ -327,4 +327,20 @@ test('draw feedback explains overlaps, chance, price and the corresponding PDF p
     for (const part of [count, chance, price, 'pdf#page=6', 'pdf#page=7'])
       assert.ok(html.includes(part), part);
   }
+});
+
+test('Chen + Simple is the default and offers a legal single answer for every lesson', () => {
+  const { api, context } = trainer('');
+  for (const f of api.families) {
+    const s = api.build(f);
+    assert.ok(api.options(s).some(a => a.key === s.answer), f.id);
+    assert.equal(s.acceptedAnswers, undefined);
+    assert.match(context.explanation(s), /chen-simple.pdf#page=/);
+    if (s.answer === 'bet') assert.ok([0.5, 0.75].includes(s.size / s.pot));
+    if (s.outs) assert.ok(['call', 'fold'].includes(s.answer));
+  }
+  assert.equal(context.chen(api.handFrom('AJs')), 10);
+  assert.equal(context.chen(api.handFrom('AJo')), 8);
+  assert.equal(context.chen(api.handFrom('22')), 5);
+  assert.equal(api.build(api.families.find(f => f.id === 'cold-reraise')).answer, 'call');
 });
